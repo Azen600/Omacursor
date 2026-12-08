@@ -1,0 +1,17 @@
+# Downloaded cursor themes: they carry their own licenses and don't belong in the repo
+*.tar
+*.tar.gz
+*.tgz
+*.tar.xz
+*.txz
+*.tar.bz2
+*.tar.zst
+*.zip
+*.7z
+*.cur
+*.ani
+
+# Editor and OS clutter
+*~
+*.swp
+.DS_Store

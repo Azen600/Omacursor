@@ -1,0 +1,25 @@
+{
+  "tooltip": "Cursor: %1\nClick to choose · right-click for the next one",
+  "tooltip.none": "Cursors\nClick to choose a cursor",
+  "title": "Cursors",
+  "size": "Size",
+  "installed": "Installed",
+  "downloads.empty": "No cursor themes here. Download one (.tar.gz, .tar.xz or .zip) from your browser into this folder, or extract it here, then refresh.",
+  "loading": "Looking for cursors…",
+  "importing": "Installing %1…",
+  "imported": {
+    "one": "Installed %1",
+    "other": "Installed %1 themes"
+  },
+  "applied": "Cursor set to %1",
+  "removed": "Removed %1",
+  "remove": "Remove %1",
+  "error": "Couldn't do that: %1",
+  "refresh": "Refresh",
+  "system": "system",
+  "folder": "Looking in",
+  "folder.change": "Change…",
+  "folder.reset": "Go back to %1",
+  "openFolder": "Open folder",
+  "picker.missing": "No folder picker is installed. Install zenity, or set the folder in a terminal: %1 folder <path>"
+}

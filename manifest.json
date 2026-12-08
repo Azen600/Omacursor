@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "azen600.cursors",
+  "name": "Cursors",
+  "version": "1.0.0",
+  "author": "Azen600",
+  "description": "Import cursor themes downloaded from the browser and switch between them from the bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Cursors",
+    "description": "Import downloaded cursor themes and switch cursors",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

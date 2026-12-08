@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# Helper for the azen600.cursors Omarchy plugin.
+#   cursors list                 themes, one per line: name<TAB>kind<TAB>source<TAB>current
+#   cursors archives             cursor archives and extracted theme folders in the search
+#                                folder: "#folder<TAB>dir", then path<TAB>name<TAB>mtime<TAB>archive|folder
+#   cursors folder               print the folder searched for downloads (default ~/Downloads)
+#   cursors folder <dir>         search <dir> instead; "cursors folder --reset" goes back to Downloads
+#   cursors pick-folder          choose the folder in a dialog (zenity, kdialog or yad)
+#   cursors import <path>        install a downloaded archive (or folder); prints installed names
+#   cursors apply <name> <size>  switch the cursor now and remember it
+#   cursors restore              re-apply the remembered cursor (on shell start)
+#   cursors remove <name>        delete a theme you imported (only from ~/.local/share/icons)
+set -uo pipefail
+
+USER_ICONS="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-cursors"
+STATE_FILE="$STATE_DIR/current"
+FOLDER_FILE="$STATE_DIR/folder"
+DEFAULT_DOWNLOADS="$(xdg-user-dir DOWNLOAD 2>/dev/null || echo "$HOME/Downloads")"
+MAX_ARCHIVE_BYTES=$((200 * 1024 * 1024))
+
+die() { echo "error: $*" >&2; exit 1; }
+
+valid_name() {
+  local n="$1"
+  [[ -n "$n" && ${#n} -le 128 && "$n" != .* && "$n" != */* && "$n" =~ ^[[:print:]]+$ ]]
+}
+
+valid_size() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= 8 && $1 <= 256 )); }
+
+theme_kind() {
+  local d="$1"
+  if [[ -f "$d/manifest.hl" && -d "$d/hyprcursors" ]]; then echo hyprcursor
+  elif [[ -d "$d/cursors" ]]; then echo xcursor
+  fi
+}
+
+icon_dirs() { echo "$USER_ICONS"; echo "$HOME/.icons"; echo /usr/share/icons; }
+
+current_theme() {
+  if [[ -f "$STATE_FILE" ]]; then head -n1 "$STATE_FILE"; return; fi
+  gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null | tr -d "'"
+}
+
+current_size() {
+  if [[ -f "$STATE_FILE" ]]; then sed -n 2p "$STATE_FILE"; return; fi
+  echo "${XCURSOR_SIZE:-24}"
+}
+
+cmd_list() {
+  local cur seen=" " dir d name kind source
+  cur="$(current_theme)"
+  echo "#size	$(current_size)"
+  while read -r dir; do
+    [[ -d "$dir" ]] || continue
+    for d in "$dir"/*/; do
+      d="${d%/}"; name="${d##*/}"
+      [[ "$name" == default ]] && continue
+      [[ "$seen" == *" $name "* ]] && continue
+      kind="$(theme_kind "$d")"; [[ -n "$kind" ]] || continue
+      seen+="$name "
+      [[ "$dir" == /usr/share/icons ]] && source=system || source=user
+      printf '%s\t%s\t%s\t%s\n' "$name" "$kind" "$source" "$([[ "$name" == "$cur" ]] && echo 1 || echo 0)"
+    done
+  done < <(icon_dirs)
+}
+
+# True when an archive holds a cursor theme (an xcursor cursors/ folder or a hyprcursor manifest).
+is_cursor_archive() {
+  # Read the listing first: piping into grep -q would kill bsdtar on the first
+  # match, and pipefail would report that as a failure for larger archives.
+  local listing
+  listing="$(bsdtar -tf "$1" 2>/dev/null | head -n 5000)"
+  grep -qE '(^|/)(cursors/|manifest\.hl$|hyprcursors/)' <<< "$listing"
+
+}
+
+# The folder searched for downloads: $CURSORS_DOWNLOADS, the saved choice, or Downloads.
+search_folder() {
+  local dir=""
+  if [[ -n "${CURSORS_DOWNLOADS:-}" ]]; then dir="$CURSORS_DOWNLOADS"
+  elif [[ -f "$FOLDER_FILE" ]]; then dir="$(head -n1 "$FOLDER_FILE")"
+  fi
+  [[ -n "$dir" && -d "$dir" ]] || dir="$DEFAULT_DOWNLOADS"
+  echo "$dir"
+}
+
+cmd_folder() {
+  local dir="${1:-}"
+  if [[ -z "$dir" ]]; then search_folder; return; fi
+  if [[ "$dir" == --reset ]]; then rm -f -- "$FOLDER_FILE"; search_folder; return; fi
+  dir="${dir/#\~/$HOME}"
+  [[ -d "$dir" ]] || die "not a folder: $dir"
+  dir="$(realpath -- "$dir")"
+  [[ "$dir" != *$'\n'* ]] || die "bad folder name"
+  mkdir -p "$STATE_DIR"
+  printf '%s\n' "$dir" > "$FOLDER_FILE"
+  echo "$dir"
+}
+
+cmd_pick_folder() {
+  local start dir="" title="Choose the folder you download cursors to"
+  start="$(search_folder)"
+  if command -v zenity >/dev/null; then
+    dir="$(zenity --file-selection --directory --title="$title" --filename="$start/" 2>/dev/null)"
+  elif command -v kdialog >/dev/null; then
+    dir="$(kdialog --title "$title" --getexistingdirectory "$start" 2>/dev/null)"
+  elif command -v yad >/dev/null; then
+    dir="$(yad --file --directory --title="$title" --filename="$start/" 2>/dev/null)"
+  else
+    echo "error: no folder picker found; install zenity, or run: $0 folder <dir>" >&2; exit 3
+  fi
+  [[ -n "$dir" ]] || exit 4   # cancelled
+  cmd_folder "$dir"
+}
+
+cmd_archives() {
+  local dir; dir="$(search_folder)"
+  printf '#folder\t%s\n#default\t%s\n' "$dir" "$DEFAULT_DOWNLOADS"
+  [[ -d "$dir" ]] || exit 0
+  {
+    archive_entries "$dir"
+    folder_entries "$dir"
+  } | sort -t$'\t' -k3,3rn | head -n 15
+}
+
+# Extracted theme folders: a theme right in the search folder, or one a level or two
+# inside a folder there (Some-Theme/Some-Theme/cursors). Each is listed by its top folder.
+folder_entries() {
+  local dir="$1" top
+  case "$dir" in "$USER_ICONS"|"$HOME/.icons"|/usr/share/icons) return ;; esac
+  find "$dir" -mindepth 2 -maxdepth 4 -type d \( -name cursors -o -name hyprcursors \) -printf '%P\n' 2>/dev/null \
+    | cut -d/ -f1 | sort -u | head -n 30 | while IFS= read -r top; do
+        [[ -n "$top" && "$top" != .* ]] || continue
+        printf '%s\t%s\t%s\tfolder\n' "$dir/$top" "$top" "$(stat -c %Y -- "$dir/$top")"
+      done
+}
+
+archive_entries() {
+  local dir="$1"
+  find "$dir" -maxdepth 1 -type f \
+    \( -iname '*.tar.gz' -o -iname '*.tgz' -o -iname '*.tar.xz' -o -iname '*.txz' -o -iname '*.tar.bz2' \
+       -o -iname '*.tar.zst' -o -iname '*.tar' -o -iname '*.zip' -o -iname '*.7z' \) \
+    -size -${MAX_ARCHIVE_BYTES}c -printf '%T@\t%p\n' 2>/dev/null \
+    | sort -rn | head -n 40 | while IFS=$'\t' read -r mtime path; do
+        if is_cursor_archive "$path"; then
+          printf '%s\t%s\t%s\tarchive\n' "$path" "${path##*/}" "${mtime%.*}"
+        fi
+      done
+}
+
+cmd_import() {
+  local src="${1:-}" root kind name dest installed=0
+  [[ -e "$src" ]] || die "not found: $src"
+  TMPDIR_IMPORT="$(mktemp -d)"; tmp="$TMPDIR_IMPORT"; trap 'rm -rf "$TMPDIR_IMPORT"' EXIT
+  if [[ -d "$src" ]]; then
+    cp -r --no-dereference -- "$src" "$tmp/"
+  else
+    (( $(stat -c %s -- "$src") <= MAX_ARCHIVE_BYTES )) || die "archive too large"
+    # bsdtar refuses absolute paths and '..' entries by default.
+    bsdtar -xf "$src" -C "$tmp" --no-same-owner --no-same-permissions 2>/dev/null || die "could not extract $src"
+  fi
+  # Keep only links that stay inside the extracted theme (xcursor aliases).
+  local link target
+  while IFS= read -r -d '' link; do
+    target="$(realpath -m -- "$link")"
+    [[ "$target" == "$tmp"/* ]] || rm -f -- "$link"
+  done < <(find "$tmp" -type l -print0)
+  mkdir -p "$USER_ICONS"
+  while IFS= read -r root; do
+    root="${root%/}"
+    kind="$(theme_kind "$root")"; [[ -n "$kind" ]] || continue
+    name=""
+    [[ -f "$root/index.theme" ]] && name="$(grep -m1 -E '^Name *=' "$root/index.theme" | sed 's/^Name *= *//; s/[[:space:]]*$//')"
+    [[ "$kind" == hyprcursor && -z "$name" ]] && name="$(grep -m1 -E '^name *=' "$root/manifest.hl" | sed 's/^name *= *//; s/[[:space:]]*$//')"
+    [[ -n "$name" ]] || name="${root##*/}"
+    [[ "$name" == "${tmp##*/}" ]] && name="${src##*/}" && name="${name%%.*}"
+    name="${name//\//-}"
+    valid_name "$name" || continue
+    dest="$USER_ICONS/$name"
+    rm -rf -- "$dest"
+    mv -- "$root" "$dest"
+    [[ -f "$dest/index.theme" ]] || printf '[Icon Theme]\nName=%s\n' "$name" > "$dest/index.theme"
+    echo "$name"; installed=$((installed + 1))
+  done < <(find "$tmp" -mindepth 0 -maxdepth 4 -type d \( -name cursors -o -name hyprcursors \) -printf '%h\n' | sort -u | awk 'length' )
+  (( installed > 0 )) || die "no cursor theme found in ${src##*/}"
+}
+
+find_theme() {
+  local dir
+  while read -r dir; do
+    [[ -n "$(theme_kind "$dir/$1" 2>/dev/null)" ]] && { echo "$dir/$1"; return 0; }
+  done < <(icon_dirs)
+  return 1
+}
+
+cmd_apply() {
+  local name="${1:-}" size="${2:-24}"
+  valid_name "$name" || die "bad theme name"
+  valid_size "$size" || die "bad size"
+  find_theme "$name" >/dev/null || die "theme not installed: $name"
+  hyprctl setcursor "$name" "$size" >/dev/null 2>&1 || true
+  gsettings set org.gnome.desktop.interface cursor-theme "$name" 2>/dev/null || true
+  gsettings set org.gnome.desktop.interface cursor-size "$size" 2>/dev/null || true
+  # XWayland and apps that only read the fallback "default" theme.
+  mkdir -p "$HOME/.icons/default"
+  printf '[Icon Theme]\nName=Default\nComment=Set by the Omarchy Cursors plugin\nInherits=%s\n' "$name" > "$HOME/.icons/default/index.theme"
+  mkdir -p "$STATE_DIR"
+  printf '%s\n%s\n' "$name" "$size" > "$STATE_FILE"
+}
+
+cmd_restore() {
+  [[ -f "$STATE_FILE" ]] || exit 0
+  cmd_apply "$(sed -n 1p "$STATE_FILE")" "$(sed -n 2p "$STATE_FILE")"
+}
+
+cmd_remove() {
+  local name="${1:-}"
+  valid_name "$name" || die "bad theme name"
+  [[ -d "$USER_ICONS/$name" ]] || die "only themes in $USER_ICONS can be removed"
+  rm -rf -- "${USER_ICONS:?}/$name"
+}
+
+case "${1:-}" in
+  list) cmd_list ;;
+  archives) cmd_archives ;;
+  import) cmd_import "${2:-}" ;;
+  apply) cmd_apply "${2:-}" "${3:-}" ;;
+  restore) cmd_restore ;;
+  remove) cmd_remove "${2:-}" ;;
+  folder) cmd_folder "${2:-}" ;;
+  pick-folder) cmd_pick_folder ;;
+  *) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 2 ;;
+esac
