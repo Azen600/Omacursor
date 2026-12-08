@@ -21,16 +21,10 @@ Requires Omarchy. The plugin runs inside the Omarchy shell, so it won't work on 
 omarchy plugin add https://github.com/Azen600/Omacursor.git --enable
 ```
 
-Update later with:
+To remove it:
 
 ```bash
-omarchy plugin update azen600.cursors
-```
-
-Remove with:
-
-```bash
-omarchy plugin remove azen600.cursors
+omarchy plugin remove Omacursor
 ```
 
 ### Dependencies
@@ -58,7 +52,7 @@ It doesn't connect to the network. Archives are extracted into a temporary folde
 The helper script behind the widget also works from a terminal:
 
 ```bash
-CURSORS=~/.config/omarchy/plugins/azen600.cursors/bin/cursors
+CURSORS=~/.config/omarchy/plugins/Omacursor/bin/cursors
 
 $CURSORS list                     # installed themes
 $CURSORS archives                 # themes found in the downloads folder

@@ -7,7 +7,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "azen600.cursors"
+  moduleName: "Omacursor"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 

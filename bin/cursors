@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helper for the azen600.cursors Omarchy plugin.
+# Helper for the Omacursor Omarchy plugin.
 #   cursors list                 themes, one per line: name<TAB>kind<TAB>source<TAB>current
 #   cursors archives             cursor archives and extracted theme folders in the search
 #                                folder: "#folder<TAB>dir", then path<TAB>name<TAB>mtime<TAB>archive|folder
