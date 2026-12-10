@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "Omacursor",
   "name": "Cursors",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Azen600",
   "description": "Import cursor themes downloaded from the browser and switch between them from the bar",
   "kinds": ["bar-widget"],

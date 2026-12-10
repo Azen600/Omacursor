@@ -6,7 +6,9 @@
 #   cursors folder               print the folder searched for downloads (default ~/Downloads)
 #   cursors folder <dir>         search <dir> instead; "cursors folder --reset" goes back to Downloads
 #   cursors pick-folder          choose the folder in a dialog (zenity, kdialog or yad)
-#   cursors import <path>        install a downloaded archive (or folder); prints installed names
+#   cursors pick-file            choose a downloaded theme file in a dialog; prints its path
+#   cursors import <path>        install a downloaded archive (or folder); prints installed names.
+#                                Windows themes (.cur/.ani files) are converted to xcursor.
 #   cursors apply <name> <size>  switch the cursor now and remember it
 #   cursors restore              re-apply the remembered cursor (on shell start)
 #   cursors remove <name>        delete a theme you imported (only from ~/.local/share/icons)
@@ -18,6 +20,7 @@ STATE_FILE="$STATE_DIR/current"
 FOLDER_FILE="$STATE_DIR/folder"
 DEFAULT_DOWNLOADS="$(xdg-user-dir DOWNLOAD 2>/dev/null || echo "$HOME/Downloads")"
 MAX_ARCHIVE_BYTES=$((200 * 1024 * 1024))
+WINCURSOR="$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/wincursor.py"
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -65,13 +68,14 @@ cmd_list() {
   done < <(icon_dirs)
 }
 
-# True when an archive holds a cursor theme (an xcursor cursors/ folder or a hyprcursor manifest).
+# True when an archive holds a cursor theme: an xcursor cursors/ folder, a hyprcursor
+# manifest, or Windows .cur/.ani files.
 is_cursor_archive() {
   # Read the listing first: piping into grep -q would kill bsdtar on the first
   # match, and pipefail would report that as a failure for larger archives.
   local listing
   listing="$(bsdtar -tf "$1" 2>/dev/null | head -n 5000)"
-  grep -qE '(^|/)(cursors/|manifest\.hl$|hyprcursors/)' <<< "$listing"
+  grep -qiE '(^|/)(cursors/|manifest\.hl$|hyprcursors/)|\.(cur|ani)$' <<< "$listing"
 
 }
 
@@ -114,6 +118,29 @@ cmd_pick_folder() {
   cmd_folder "$dir"
 }
 
+# Choose a cursor theme file (an archive, or a single Windows .cur/.ani) in a dialog.
+# Exits 3 with no dialog program installed and 4 when cancelled, like pick-folder.
+cmd_pick_file() {
+  local start file="" title="Choose a cursor theme to install"
+  local globs="*.zip *.tar.gz *.tgz *.tar.xz *.txz *.tar.bz2 *.tar.zst *.tar *.7z *.cur *.ani"
+  local upper="${globs^^}"
+  start="$(search_folder)"
+  if command -v zenity >/dev/null; then
+    file="$(zenity --file-selection --title="$title" --filename="$start/" \
+      --file-filter="Cursor themes | $globs $upper" --file-filter="All files | *" 2>/dev/null)"
+  elif command -v kdialog >/dev/null; then
+    file="$(kdialog --title "$title" --getopenfilename "$start" "$globs $upper|Cursor themes" 2>/dev/null)"
+  elif command -v yad >/dev/null; then
+    file="$(yad --file --title="$title" --filename="$start/" \
+      --file-filter="Cursor themes | $globs $upper" --file-filter="All files | *" 2>/dev/null)"
+  else
+    echo "error: no file picker found; install zenity, or run: $0 import <file>" >&2; exit 3
+  fi
+  [[ -n "$file" ]] || exit 4   # cancelled
+  [[ -f "$file" && "$file" != *$'\n'* ]] || die "not a file: $file"
+  printf '%s\n' "$file"
+}
+
 cmd_archives() {
   local dir; dir="$(search_folder)"
   printf '#folder\t%s\n#default\t%s\n' "$dir" "$DEFAULT_DOWNLOADS"
@@ -125,12 +152,15 @@ cmd_archives() {
 }
 
 # Extracted theme folders: a theme right in the search folder, or one a level or two
-# inside a folder there (Some-Theme/Some-Theme/cursors). Each is listed by its top folder.
+# inside a folder there (Some-Theme/Some-Theme/cursors), or a folder of Windows
+# .cur/.ani files. Each is listed by its top folder.
 folder_entries() {
   local dir="$1" top
   case "$dir" in "$USER_ICONS"|"$HOME/.icons"|/usr/share/icons) return ;; esac
-  find "$dir" -mindepth 2 -maxdepth 4 -type d \( -name cursors -o -name hyprcursors \) -printf '%P\n' 2>/dev/null \
-    | cut -d/ -f1 | sort -u | head -n 30 | while IFS= read -r top; do
+  {
+    find "$dir" -mindepth 2 -maxdepth 4 -type d \( -name cursors -o -name hyprcursors \) -printf '%P\n' 2>/dev/null
+    find "$dir" -mindepth 2 -maxdepth 4 -type f \( -iname '*.cur' -o -iname '*.ani' \) -printf '%P\n' 2>/dev/null
+  } | cut -d/ -f1 | sort -u | head -n 30 | while IFS= read -r top; do
         [[ -n "$top" && "$top" != .* ]] || continue
         printf '%s\t%s\t%s\tfolder\n' "$dir/$top" "$top" "$(stat -c %Y -- "$dir/$top")"
       done
@@ -155,6 +185,10 @@ cmd_import() {
   TMPDIR_IMPORT="$(mktemp -d)"; tmp="$TMPDIR_IMPORT"; trap 'rm -rf "$TMPDIR_IMPORT"' EXIT
   if [[ -d "$src" ]]; then
     cp -r --no-dereference -- "$src" "$tmp/"
+  elif [[ "${src,,}" == *.cur || "${src,,}" == *.ani ]]; then
+    # A single Windows cursor: it becomes the arrow of a theme named after it.
+    (( $(stat -c %s -- "$src") <= 8 * 1024 * 1024 )) || die "file too large"
+    cp -- "$src" "$tmp/"
   else
     (( $(stat -c %s -- "$src") <= MAX_ARCHIVE_BYTES )) || die "archive too large"
     # bsdtar refuses absolute paths and '..' entries by default.
@@ -166,6 +200,19 @@ cmd_import() {
     target="$(realpath -m -- "$link")"
     [[ "$target" == "$tmp"/* ]] || rm -f -- "$link"
   done < <(find "$tmp" -type l -print0)
+  # No Linux theme inside, but Windows cursors: convert them into one.
+  if [[ -z "$(find "$tmp" -mindepth 0 -maxdepth 4 -type d \( -name cursors -o -name hyprcursors \) -print -quit)" ]] \
+     && [[ -n "$(find "$tmp" -maxdepth 6 -type f \( -iname '*.cur' -o -iname '*.ani' \) -print -quit)" ]]; then
+    command -v python3 >/dev/null || die "python3 is needed to convert Windows cursors"
+    name="${src%/}"; name="${name##*/}"
+    [[ -f "$src" ]] && { name="${name%.*}"; name="${name%.tar}"; }
+    name="${name//\//-}"; name="${name#.}"
+    valid_name "$name" || name="windows-cursors"
+    local converted="$tmp/.converted/$name"
+    mkdir -p "$tmp/.converted"
+    python3 -I "$WINCURSOR" "$tmp" "$converted" "$name" >/dev/null 2>"$tmp/.convert.log" \
+      || die "couldn't convert the Windows cursors: $(grep -m1 '^error:' "$tmp/.convert.log" | sed 's/^error: //')"
+  fi
   mkdir -p "$USER_ICONS"
   while IFS= read -r root; do
     root="${root%/}"
@@ -230,5 +277,6 @@ case "${1:-}" in
   remove) cmd_remove "${2:-}" ;;
   folder) cmd_folder "${2:-}" ;;
   pick-folder) cmd_pick_folder ;;
+  pick-file) cmd_pick_file ;;
   *) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 2 ;;
 esac

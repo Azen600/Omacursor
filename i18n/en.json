@@ -4,7 +4,7 @@
   "title": "Cursors",
   "size": "Size",
   "installed": "Installed",
-  "downloads.empty": "No cursor themes here. Download one (.tar.gz, .tar.xz or .zip) from your browser into this folder, or extract it here, then refresh.",
+  "downloads.empty": "No cursor themes here. Download one (.tar.gz, .tar.xz or .zip, Linux or Windows) from your browser into this folder, or extract it here, then refresh.",
   "loading": "Looking for cursors…",
   "importing": "Installing %1…",
   "imported": {
@@ -21,5 +21,8 @@
   "folder.change": "Change…",
   "folder.reset": "Go back to %1",
   "openFolder": "Open folder",
+  "installFile": "Install from a file…",
+  "installFile.tooltip": "Pick a downloaded cursor theme (.zip, .tar.gz, .tar.xz, or a Windows .cur / .ani file) to install",
+  "picker.file.missing": "No file picker is installed. Install zenity, or install from a terminal: %1 import <file>",
   "picker.missing": "No folder picker is installed. Install zenity, or set the folder in a terminal: %1 folder <path>"
 }

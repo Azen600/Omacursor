@@ -15,3 +15,13 @@
 *~
 *.swp
 .DS_Store
+
+# Extracted or converted themes
+cursors/
+hyprcursors/
+index.theme
+manifest.hl
+
+# Python
+__pycache__/
+*.pyc

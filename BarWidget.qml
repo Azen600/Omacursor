@@ -102,6 +102,20 @@ BarWidget {
     pickProc.running = true
   }
 
+  function pickFile() {
+    if (pickFileProc.running || actionProc.running) return
+    status = ""
+    close()
+    pickFileProc.running = true
+  }
+
+  function installFile(path) {
+    popupOpen = true
+    status = strings.t("importing").arg(path.substring(path.lastIndexOf("/") + 1).substring(0, 128))
+    statusIsError = false
+    runAction(["import", path])
+  }
+
   Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   // Put the remembered cursor back when the shell starts.
@@ -181,6 +195,27 @@ BarWidget {
         root.status = exitCode === 3
           ? strings.t("picker.missing").arg(root.script)
           : strings.t("error").arg(pickErr.text.trim().replace(/^error: /, "").split("\n")[0].substring(0, 160))
+        root.statusIsError = true
+        root.popupOpen = true
+      }
+    }
+  }
+
+  // Choosing a theme file to install: prints the path and exits 0, or 3 with no
+  // dialog program installed, 4 when cancelled. Installing it then switches to it.
+  Process {
+    id: pickFileProc
+    command: [root.script, "pick-file"]
+    stdout: StdioCollector { id: pickFileOut; waitForEnd: true }
+    stderr: StdioCollector { id: pickFileErr; waitForEnd: true }
+    onExited: function(exitCode) {
+      var path = pickFileOut.text.split("\n")[0]
+      if (exitCode === 0 && path !== "") {
+        root.installFile(path)
+      } else if (exitCode !== 4) {
+        root.status = exitCode === 3
+          ? strings.t("picker.file.missing").arg(root.script)
+          : strings.t("error").arg(pickFileErr.text.trim().replace(/^error: /, "").split("\n")[0].substring(0, 160))
         root.statusIsError = true
         root.popupOpen = true
       }
@@ -332,6 +367,17 @@ BarWidget {
             }
           }
         }
+      }
+
+      Button {
+        width: parent.width
+        iconText: "󰈔"
+        text: strings.t("installFile")
+        tooltipText: strings.t("installFile.tooltip")
+        bordered: true
+        foreground: Commons.Color.popups.text
+        enabled: !root.busy
+        onClicked: root.pickFile()
       }
 
       PanelSectionHeader { text: strings.t("folder"); foreground: Commons.Color.popups.text }
